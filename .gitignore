@@ -23,4 +23,25 @@ snapshots/
 # Logs
 *.log
 
+# YOLO Model Files (Large - Don't push to GitHub)
+*.pt
+*.weights
+*.cfg
+
+# Video Files (Too large for GitHub)
+*.mp4
+*.avi
+*.mov
+*.mkv
+
+# Large Test Images
+*.jpg
+*.jpeg
+*.png
+*.bmp
+
+# Exclude outputs and trainer directories
+outputs/
+trainer/
+
 

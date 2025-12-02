@@ -1,0 +1,15 @@
+# Object Detection Application Requirements
+# Install all dependencies with: pip install -r requirements.txt
+
+# Core Dependencies
+opencv-python>=4.8.0
+pillow>=10.0.0
+ultralytics>=8.0.0
+torch>=2.0.0
+torchvision>=0.15.0
+
+# Optional but recommended for better performance
+# Uncomment the line below if you have NVIDIA GPU
+# torch-cuda
+
+# Note: tkinter comes pre-installed with Python
