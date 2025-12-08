@@ -2,6 +2,7 @@ import cv2
 import os
 import time
 import threading
+import queue
 import tkinter as tk
 from tkinter import messagebox, Toplevel, filedialog
 from tkinter import ttk
@@ -25,7 +26,14 @@ class ObjectDetectionApp:
         self.cap = None
         self.running = False
         self.frame = None
-        self.frame_counter = 0  # For frame skipping optimization
+        self.frame_counter = 0
+        
+        # Threading variables
+        self.inference_queue = queue.Queue(maxsize=1)
+        self.result_queue = queue.Queue(maxsize=1)
+        self.stop_event = threading.Event()
+        self.inference_thread = None
+        self.latest_detections = []
 
         
         self.save_dir = "snapshots"
@@ -67,46 +75,50 @@ class ObjectDetectionApp:
         
         guidance_text = tk.Label(self.landing_frame, text="Under the guidance of Prof. Krishna Mehar", 
                                 font=("Segoe UI", 11, "italic"), fg="#333333", bg="white")
-        guidance_text.place(relx=0.98, rely=0.03, anchor="ne")
+        # Moved below developer names as requested
+        # guidance_text.place(relx=0.98, rely=0.03, anchor="ne")
 
-        # Main heading - placed directly on background
+        # Main heading - moved up
         heading_icon = tk.Label(self.landing_frame, text="🎯", font=("Segoe UI", 55), bg="white")
-        heading_icon.place(relx=0.5, rely=0.20, anchor="center")
+        heading_icon.place(relx=0.5, rely=0.15, anchor="center")
         
         heading_text = "OBJECT DETECTION"
         heading = tk.Label(self.landing_frame, text=heading_text, 
                           font=("Segoe UI", 46, "bold"), fg="#1a1a1a", bg="white")
-        heading.place(relx=0.5, rely=0.30, anchor="center")
+        heading.place(relx=0.5, rely=0.25, anchor="center")
 
         # Subtitle
         subtitle = tk.Label(self.landing_frame, text="Powered by YOLOv8 AI Technology", 
                            font=("Segoe UI", 13), fg="#555555", bg="white")
-        subtitle.place(relx=0.5, rely=0.37, anchor="center")
+        subtitle.place(relx=0.5, rely=0.32, anchor="center")
 
         # Developer section
         dev_label = tk.Label(self.landing_frame, text="DEVELOPED BY", 
                 font=("Segoe UI", 11, "bold"), fg="#333333", bg="white")
-        dev_label.place(relx=0.5, rely=0.45, anchor="center")
+        dev_label.place(relx=0.5, rely=0.40, anchor="center")
         
         # Developer names - keeping colorful names
         name1 = tk.Label(self.landing_frame, text="Mohammed Taher  •  1IC23AI401", 
                         font=("Segoe UI", 14, "bold"), fg="#ff6b9d", bg="white")
-        name1.place(relx=0.5, rely=0.51, anchor="center")
+        name1.place(relx=0.5, rely=0.46, anchor="center")
         
         name2 = tk.Label(self.landing_frame, text="Abdul Khader  •  1IC23AI400", 
                         font=("Segoe UI", 14, "bold"), fg="#4dd0e1", bg="white")
-        name2.place(relx=0.5, rely=0.56, anchor="center")
+        name2.place(relx=0.5, rely=0.51, anchor="center")
         
         name3 = tk.Label(self.landing_frame, text="Kashif Kamran  •  1IC23AI403", 
                         font=("Segoe UI", 14, "bold"), fg="#ffd54f", bg="white")
-        name3.place(relx=0.5, rely=0.61, anchor="center")
+        name3.place(relx=0.5, rely=0.56, anchor="center")
+        
+        # Guidance text placed here
+        guidance_text.place(relx=0.5, rely=0.61, anchor="center")
         
         project_label = tk.Label(self.landing_frame, text="ICEAS Student Project 2026", 
                 font=("Segoe UI", 10), fg="#666666", bg="white")
-        project_label.place(relx=0.5, rely=0.67, anchor="center")
+        project_label.place(relx=0.5, rely=0.66, anchor="center")
 
         # Launch button
-        btn_y_pos = 0.76
+        btn_y_pos = 0.75
         
         # Create glow effect layers
         glow_outer = tk.Frame(self.landing_frame, bg="#1976d2", bd=0)
@@ -262,8 +274,8 @@ class ObjectDetectionApp:
         tk.Label(conf_frame, text="Confidence:", font=("Segoe UI", 10, "bold"), 
                 fg="#333333", bg="#f0f0f0").pack(side="left", padx=(0, 10))
         
-        self.confidence_var = tk.DoubleVar(value=0.5)
-        self.conf_label = tk.Label(conf_frame, text="0.50", font=("Consolas", 10, "bold"), 
+        self.confidence_var = tk.DoubleVar(value=0.6)  # Increased default to 0.6 to reduce false positives
+        self.conf_label = tk.Label(conf_frame, text="0.60", font=("Consolas", 10, "bold"), 
                                    fg="#2196f3", bg="#f0f0f0", width=5)
         self.conf_label.pack(side="right", padx=5)
         
@@ -291,9 +303,20 @@ class ObjectDetectionApp:
                                          highlightthickness=0, length=400)
         self.frame_skip_slider.pack(side="left", padx=10, fill="x", expand=True)
         
+        # Turbo Mode Control
+        turbo_frame = tk.Frame(controls_frame, bg="#f0f0f0")
+        turbo_frame.pack(pady=5, padx=20, fill="x")
+        
+        self.turbo_mode_var = tk.BooleanVar(value=False)
+        self.turbo_check = tk.Checkbutton(turbo_frame, text="⚡ Turbo Mode (Faster, less accurate)", 
+                                         variable=self.turbo_mode_var, bg="#f0f0f0", 
+                                         font=("Segoe UI", 10, "bold"), fg="#ff3366",
+                                         activebackground="#f0f0f0", activeforeground="#ff3366")
+        self.turbo_check.pack(side="left")
+        
         # Info label
         info_label = tk.Label(controls_frame, 
-                             text="💡 Tip: Lower confidence shows more detections, higher shows only confident ones\n⚡ Frame Skip: Higher = Faster but may miss quick movements",
+                             text="💡 Tip: 'Pen' is not in standard AI models (often seen as toothbrush).\n⚡ Turbo Mode: Boosts speed on CPU by reducing resolution.",
                              font=("Segoe UI", 9, "italic"), fg="#666666", bg="#f0f0f0", justify="left")
         info_label.pack(pady=(5, 10))
 
@@ -312,6 +335,16 @@ class ObjectDetectionApp:
             self.model = YOLO(selected_model)
             
             self.status_label.config(text=f"● Status: Model {selected_model} loaded!", fg="#00ff00")
+            
+            # Auto-suggest optimization for heavy models
+            if "l.pt" in selected_model or "x.pt" in selected_model:
+                self.frame_skip_var.set(3)
+                self.on_frame_skip_change(3)
+                self.turbo_mode_var.set(True)
+                messagebox.showinfo("Performance Optimization", 
+                    f"Selected {selected_model} is heavy for CPU.\n"
+                    "Enabled 'Turbo Mode' and set Frame Skip to 3 for better performance.")
+                
         except Exception as e:
             self.status_label.config(text=f"● Status: Error loading model", fg="#ff3366")
             messagebox.showerror("Model Error", f"Could not load {selected_model}:\n{str(e)}")
@@ -375,7 +408,14 @@ class ObjectDetectionApp:
                 return
                 
             self.running = True
-            self.frame_counter = 0  # Reset frame counter
+            self.frame_counter = 0
+            self.latest_detections = []
+            
+            # Start inference thread
+            self.stop_event.clear()
+            self.inference_thread = threading.Thread(target=self.inference_worker, daemon=True)
+            self.inference_thread.start()
+            
             self.status_label.config(text="● Status: Running", fg="#00ff00")
             self.update_frame()
             
@@ -386,8 +426,15 @@ class ObjectDetectionApp:
 
     def stop_detection(self):
         self.running = False
+        self.stop_event.set()
+        
         if self.cap:
             self.cap.release()
+            
+        # Clear queues
+        with self.inference_queue.mutex:
+            self.inference_queue.queue.clear()
+            
         self.status_label.config(text="● Status: Stopped", fg="#ff3366")
         if hasattr(self, 'current_video_path'):
             delattr(self, 'current_video_path')
@@ -666,6 +713,29 @@ class ObjectDetectionApp:
         cv2.imwrite(save_path, img)
         messagebox.showinfo("Image Saved", f"Detected image saved to:\n{save_path}")
 
+    def inference_worker(self):
+        """Background thread for running YOLO inference"""
+        while not self.stop_event.is_set():
+            try:
+                # Get frame from queue with timeout to check stop_event
+                frame, conf, turbo = self.inference_queue.get(timeout=0.1)
+                
+                # Run inference
+                imgsz = 320 if turbo else 640
+                results = self.model.predict(frame, conf=conf, verbose=False, imgsz=imgsz)
+                
+                # Put results in output queue (remove old if full)
+                if self.result_queue.full():
+                    try: self.result_queue.get_nowait()
+                    except queue.Empty: pass
+                self.result_queue.put(results)
+                
+            except queue.Empty:
+                continue
+            except Exception as e:
+                print(f"Inference error: {e}")
+                continue
+
     def update_frame(self):
         if not self.running or not (self.cap and self.cap.isOpened()):
             if self.cap:
@@ -675,29 +745,29 @@ class ObjectDetectionApp:
         try:
             ret, frame = self.cap.read()
             if not ret:
-                if self.cap:
-                    self.cap.release()
-                self.running = False
-                self.status_label.config(text="● Status: Stopped", fg="#ff3366")
+                self.stop_detection()
                 return
 
-            # Frame skipping logic for performance
-            self.frame_counter += 1
-            frame_skip = self.frame_skip_var.get()
-            
-            # Only process detection on every Nth frame
-            if self.frame_counter % frame_skip == 0:
-                results = self.model.predict(frame, conf=self.confidence_var.get(), verbose=False, imgsz=640)
-                frame, detections = self.draw_and_collect(frame, results)
-                self.frame = frame  # Store processed frame
-            else:
-                # Use last processed frame (if exists) or current unprocessed frame
-                if self.frame is not None:
-                    frame = self.frame  # Reuse last detection frame
-                # else: just display current frame without detection boxes
+            # 1. Send to inference thread (if slot available)
+            # We only send if queue is empty to avoid lag buildup
+            if self.inference_queue.empty():
+                # Pass a copy to avoid threading issues with modification
+                self.inference_queue.put((frame.copy(), self.confidence_var.get(), self.turbo_mode_var.get()))
 
-            # Display frame (either processed with detections or raw)
-            img = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            # 2. Check for new results
+            try:
+                results = self.result_queue.get_nowait()
+                self.latest_detections = results
+            except queue.Empty:
+                pass
+
+            # 3. Draw latest detections on CURRENT frame
+            # This ensures video is smooth (30fps) even if detections update at 5fps
+            display_frame, _ = self.draw_and_collect(frame, self.latest_detections)
+            self.frame = display_frame
+
+            # Display frame
+            img = cv2.cvtColor(display_frame, cv2.COLOR_BGR2RGB)
             img = Image.fromarray(img)
             imgtk = ImageTk.PhotoImage(image=img)
             self.video_label.imgtk = imgtk
@@ -707,9 +777,7 @@ class ObjectDetectionApp:
             
         except Exception as e:
             print(f"Error during detection: {str(e)}")
-            self.running = False
-            if self.cap:
-                self.cap.release()
+            self.stop_detection()
             self.status_label.config(text="● Status: Detection Error", fg="#ff3366")
             messagebox.showerror("Detection Error", f"An error occurred during detection:\n{str(e)}")
 
